@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, date
 INSTRUMENT_KEY = "NSE_INDEX|Nifty 50"
 
 LOTS         = 1
-QTY_PER_LOT  = 75                       # NIFTY monthly lot size
+QTY_PER_LOT  = 65                       # NIFTY monthly lot size (current contract spec)
 LOT_SIZE     = LOTS * QTY_PER_LOT
 
 # --- Delta strategy parameters ---
@@ -128,10 +128,11 @@ def load_state():
 # ==========================================
 # DATE / EXPIRY HELPERS
 # ==========================================
-def last_thursday(year, month):
+def last_tuesday(year, month):
+    """Last Tuesday of a given month (NIFTY monthly expiry day)."""
     last_day = calendar.monthrange(year, month)[1]
     d = date(year, month, last_day)
-    while d.weekday() != 3:                 # Thursday == 3
+    while d.weekday() != 1:                 # Tuesday == 1
         d -= timedelta(days=1)
     return d
 
@@ -139,22 +140,22 @@ def last_thursday(year, month):
 def upcoming_monthly_expiry(today=None):
     """Next monthly expiry on/after `today` (i.e. the one we want to trade)."""
     today = today or date.today()
-    exp   = last_thursday(today.year, today.month)
+    exp   = last_tuesday(today.year, today.month)
     if today > exp:                         # rolled past it
         nm_year  = today.year + (1 if today.month == 12 else 0)
         nm_month = 1 if today.month == 12 else today.month + 1
-        exp      = last_thursday(nm_year, nm_month)
+        exp      = last_tuesday(nm_year, nm_month)
     return exp
 
 
 def previous_monthly_expiry(today=None):
     """Most recent monthly expiry that has already passed."""
     today = today or date.today()
-    exp   = last_thursday(today.year, today.month)
+    exp   = last_tuesday(today.year, today.month)
     if today <= exp:
         pm_year  = today.year - (1 if today.month == 1 else 0)
         pm_month = 12 if today.month == 1 else today.month - 1
-        return last_thursday(pm_year, pm_month)
+        return last_tuesday(pm_year, pm_month)
     return exp
 
 
