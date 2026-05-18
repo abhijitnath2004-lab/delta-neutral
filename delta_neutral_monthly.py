@@ -7,7 +7,11 @@ Same logic flow as the intraday bot, but adapted for the monthly expiry cycle:
   - Entry  : Trading day AFTER the previous monthly expiry, at 10:00 AM.
   - Holding: ~30 days, until the next monthly expiry day.
   - Adjust : Up to 3 times for the entire trade (thresholds 0.35 / 0.45 / 0.55).
-  - Exit   : 15:10 on expiry day, OR on Hard SL, OR on Profit-Protector trigger.
+  - Exit   : 15:15 on expiry day, OR on Hard SL, OR on Profit-Protector trigger.
+
+Decision cadence: every 15 minutes on the grid 09:30, 09:45, ..., 15:15.
+The 09:15 (open) and 15:30 (close) candles are deliberately skipped because
+their data is unreliable at the boundaries of the session.
 
 State is persisted to disk so the bot can be stopped/restarted across days
 without losing the active position context.
@@ -53,9 +57,13 @@ P_RESET          = 500
 # --- Timings ---
 ENTRY_TIME       = "10:00"
 ENTRY_CUTOFF     = "14:00"
-EOD_EXIT_TIME    = "15:10"      # Only used on the expiry day itself
-MARKET_OPEN      = "09:15"
-MARKET_CLOSE     = "15:30"
+EOD_EXIT_TIME    = "15:15"      # Only used on the expiry day itself
+MARKET_OPEN      = "09:30"      # First reliable 15-min slot
+MARKET_CLOSE     = "15:15"      # Last reliable 15-min slot before close
+
+# 15-minute decision grid: 09:30, 09:45, 10:00, ..., 15:15
+# 09:15 (opening auction) and 15:30 (closing auction) are skipped on purpose.
+DECISION_MINUTES = {0, 15, 30, 45}
 
 # --- Files ---
 STATE_FILE = "monthly_state.json"
@@ -298,16 +306,31 @@ def run_strategy():
           f"Hard SL: Rs.{TOTAL_FIXED_SL}")
 
     while True:
-        # Sleep to next minute boundary (+2s buffer)
-        time.sleep(max(1, 60 - datetime.now().second + 2))
+        # ------------------------------------------------------------
+        # Sleep precisely to the next 15-min decision slot.
+        # Slots: HH:00, HH:15, HH:30, HH:45 (with 5s buffer for data freshness).
+        # ------------------------------------------------------------
+        now = datetime.now()
+        # Next minute that is a multiple of 15
+        mins_to_next = 15 - (now.minute % 15)
+        next_slot = (now + timedelta(minutes=mins_to_next)).replace(
+            second=5, microsecond=0)
+        sleep_s = (next_slot - datetime.now()).total_seconds()
+        if sleep_s > 0:
+            time.sleep(sleep_s)
+
         now      = datetime.now()
         now_str  = now.strftime("%H:%M")
         today    = now.date()
 
         # ---- Off-hours / weekend short-circuit ----
         if today.weekday() >= 5 or not (MARKET_OPEN <= now_str <= MARKET_CLOSE):
-            # Sleep ~5 min between checks when market is closed
+            # Outside the 09:30 - 15:15 reliable window. Sleep ~5 min.
             time.sleep(300)
+            continue
+
+        # ---- Skip non-grid minutes defensively (e.g. clock drift) ----
+        if now.minute % 15 != 0:
             continue
 
         # Decide which expiry's chain to query
